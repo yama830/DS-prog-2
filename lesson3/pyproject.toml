@@ -8,7 +8,8 @@ authors = [
     { name = "Flet developer", email = "you@example.com" }
 ]
 dependencies = [
-    "flet>=1.1.3"
+    "flet>=1.1.3",
+    "requests>=2.32.0"
 ]
 
 [dependency-groups]
