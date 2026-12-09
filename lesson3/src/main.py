@@ -1,7 +1,7 @@
 """地域を選べる週間天気アプリ。
 
-気象庁のエリア定義 JSON（area.json）から都道府県と地域を選び、
-天気予報 JSON から今日の天気と7日間の週間天気を表示します。
+気象庁の area.json で都道府県・地域を選び、予報 JSON から
+明日から7日間の週間天気を表示します。
 """
 
 import time
@@ -13,13 +13,11 @@ import requests
 
 AREA_URL = "https://www.jma.go.jp/bosai/common/const/area.json"
 FORECAST_URL = "https://www.jma.go.jp/bosai/forecast/data/forecast/{}.json"
+ICON_URL = "https://www.jma.go.jp/bosai/forecast/img/{}.svg"
+DEFAULT_AREA = "130010"
 
 # 予報 JSON のパスだけ別コードになる予報区
-FORECAST_PATH_CODES = {
-    "014030": "014100",  # 十勝地方
-    "460040": "460100",  # 奄美地方
-}
-DEFAULT_AREA = "130010"
+PATH_CODES = {"014030": "014100", "460040": "460100"}
 
 # エリア定義が取得できないときに使う予報区
 # office_code: (都道府県名, 地域コード, 地域名)
@@ -62,13 +60,32 @@ WEATHER_LABELS = {
     "426": "雪後みぞれ", "427": "雪一時みぞれ", "450": "雪で雷を伴う",
 }
 
+# 天気コードとアイコンコードが異なる場合の対応（気象庁の予報ページと同じ）
+ICON_ALIASES = {
+    "103": "102", "105": "104", "106": "102", "107": "102", "108": "102", "111": "110",
+    "113": "112", "114": "112", "116": "115", "117": "115", "118": "112", "119": "112",
+    "120": "102", "121": "102", "122": "112", "123": "100", "124": "100", "125": "112",
+    "126": "112", "127": "112", "128": "112", "130": "100", "131": "100", "132": "101",
+    "140": "102", "160": "104", "170": "104", "181": "115", "203": "202", "205": "204",
+    "206": "202", "207": "202", "208": "202", "209": "200", "211": "210", "213": "212",
+    "214": "212", "216": "215", "217": "215", "218": "212", "219": "212", "220": "202",
+    "221": "202", "222": "212", "223": "201", "224": "212", "225": "212", "226": "212",
+    "228": "215", "229": "215", "230": "215", "231": "200", "240": "202", "250": "204",
+    "260": "204", "270": "204", "281": "215", "304": "300", "306": "300", "309": "303",
+    "315": "314", "316": "311", "317": "313", "320": "311", "321": "313", "322": "303",
+    "323": "311", "324": "311", "325": "311", "326": "314", "327": "314", "328": "300",
+    "329": "300", "340": "400", "350": "300", "361": "411", "371": "413", "405": "400",
+    "407": "406", "409": "403", "420": "411", "421": "413", "422": "414", "423": "414",
+    "425": "400", "426": "400", "427": "400", "450": "400",
+}
+
 
 @dataclass(frozen=True)
 class DayForecast:
     date: date
     weekday: str
     weather: str
-    precipitation: int | None
+    icon_url: str | None
     high: float | None
     low: float | None
 
@@ -80,52 +97,23 @@ class Forecast:
     days: list[DayForecast]
 
 
-def icon_for_weather(weather: str) -> ft.IconData:
-    """天気概況からアイコンを決める。"""
-    if "雷" in weather:
-        return ft.Icons.THUNDERSTORM
-    first = weather[:1]
-    if first == "晴":
-        return ft.Icons.WB_SUNNY
-    if first == "雨":
-        return ft.Icons.WATER_DROP
-    if first == "雪":
-        return ft.Icons.SNOWING
-    if first in ("く", "曇", "霧"):
-        return ft.Icons.CLOUD
-    return ft.Icons.CLOUD_QUEUE
-
-
-def color_for_weather(weather: str) -> str:
-    """天気概況からアイコンの色を決める。"""
-    if "雷" in weather:
-        return "#7E73A8"
-    first = weather[:1]
-    if first == "晴":
-        return "#F5A623"
-    if first == "雨":
-        return "#3A6EA5"
-    if first == "雪":
-        return "#5C7FA8"
-    return "#7A8FA6"
-
-
 def load_area_data() -> tuple[dict, dict]:
     """area.json から都道府県（offices）と地域（class10s）を取得する。"""
     try:
         payload = requests.get(AREA_URL, timeout=10).json()
-        offices = payload.get("offices") or {}
-        class10s = payload.get("class10s") or {}
-        if offices and class10s:
-            return offices, class10s
+        if payload.get("offices") and payload.get("class10s"):
+            return payload["offices"], payload["class10s"]
     except Exception:
         pass
 
-    offices: dict = {}
-    class10s: dict = {}
-    for office_code, (office_name, area_code, area_name) in FALLBACK_REGIONS.items():
-        offices[office_code] = {"name": office_name, "children": [area_code]}
-        class10s[area_code] = {"name": area_name}
+    offices = {
+        code: {"name": name, "children": [area_code]}
+        for code, (name, area_code, _) in FALLBACK_REGIONS.items()
+    }
+    class10s = {
+        area_code: {"name": area_name}
+        for _, area_code, area_name in FALLBACK_REGIONS.values()
+    }
     return offices, class10s
 
 
@@ -135,9 +123,7 @@ def pick_area(series: dict | None, area_code: str) -> tuple[int, dict | None]:
     for index, area in enumerate(areas):
         if area.get("area", {}).get("code") == area_code:
             return index, area
-    if areas:
-        return 0, areas[0]
-    return -1, None
+    return (0, areas[0]) if areas else (-1, None)
 
 
 def to_number(raw) -> float | None:
@@ -150,129 +136,92 @@ def to_number(raw) -> float | None:
 
 
 def fetch_forecast(office_code: str, area_code: str) -> Forecast:
-    """気象庁の予報 JSON から週間天気を組み立てる。"""
+    """予報 JSON から明日から7日間の週間天気を返す。"""
     # 連続アクセスを避ける
-    time.sleep(1)
+    time.sleep(0.5)
 
-    path_code = FORECAST_PATH_CODES.get(office_code, office_code)
-    response = requests.get(FORECAST_URL.format(path_code), timeout=10)
+    response = requests.get(
+        FORECAST_URL.format(PATH_CODES.get(office_code, office_code)), timeout=10
+    )
     response.raise_for_status()
     blocks = response.json()
     if len(blocks) < 2:
         raise ValueError("週間天気のデータがありません")
 
     short, weekly = blocks[0], blocks[1]
-    report_at = datetime.fromisoformat(short["reportDatetime"])
     short_series = short.get("timeSeries") or []
+    report_at = datetime.fromisoformat(short["reportDatetime"])
 
-    # --- 週間天気を補完するための短期予報 ---
-    index, weather_area = pick_area(
+    # 短期予報（週間天気の先頭日の空欄を補完する）
+    index, short_area = pick_area(
         short_series[0] if short_series else None, area_code
     )
-    if weather_area is None:
+    if short_area is None:
         raise ValueError("天気概況が見つかりません")
 
-    area_name = weather_area.get("area", {}).get("name", area_code)
-
-    short_weather_by_date: dict[date, str] = {}
-    for raw_time, raw_weather in zip(
-        (short_series[0] if short_series else {}).get("timeDefines") or [],
-        weather_area.get("weathers") or [],
-    ):
-        if raw_weather:
-            short_weather_by_date[datetime.fromisoformat(raw_time).date()] = " ".join(
-                raw_weather.split()
-            )
-
-    short_pops_by_date: dict[date, int] = {}
-    if len(short_series) > 1:
-        _, pops_area = pick_area(short_series[1], area_code)
-        for raw_time, pop in zip(
-            short_series[1].get("timeDefines") or [],
-            (pops_area or {}).get("pops") or [],
-        ):
-            if not pop:
-                continue
-            observed = datetime.fromisoformat(raw_time).date()
-            value = int(pop)
-            short_pops_by_date[observed] = max(
-                short_pops_by_date.get(observed, value), value
-            )
-
-    short_high_by_date: dict[date, float] = {}
-    short_low_by_date: dict[date, float] = {}
-    if len(short_series) > 2:
-        temp_areas = short_series[2].get("areas") or []
-        temp_area = (
-            temp_areas[index]
-            if 0 <= index < len(temp_areas)
-            else (temp_areas[0] if temp_areas else None)
+    weathers = {
+        datetime.fromisoformat(t).date(): " ".join(w.split())
+        for t, w in zip(
+            short_series[0].get("timeDefines") or [],
+            short_area.get("weathers") or [],
         )
-        for raw_time, temp in zip(
+        if w
+    }
+
+    highs: dict[date, float] = {}
+    lows: dict[date, float] = {}
+    if len(short_series) > 2:
+        areas = short_series[2].get("areas") or []
+        area = areas[index] if index < len(areas) else (areas[0] if areas else None)
+        for t, temp in zip(
             short_series[2].get("timeDefines") or [],
-            (temp_area or {}).get("temps") or [],
+            (area or {}).get("temps") or [],
         ):
             value = to_number(temp)
-            if value is None:
-                continue
-            observed = datetime.fromisoformat(raw_time)
-            if observed.hour == 9:
-                short_high_by_date[observed.date()] = value
-            elif observed.hour == 0:
-                short_low_by_date[observed.date()] = value
+            if value is not None:
+                d = datetime.fromisoformat(t)
+                (highs if d.hour == 9 else lows)[d.date()] = value
 
-    # --- 週間天気 ---
-    weekly_series = weekly.get("timeSeries") or []
-    week_weather_series = weekly_series[0] if weekly_series else None
-    week_index, week_area = pick_area(week_weather_series, area_code)
-    week_times = (week_weather_series or {}).get("timeDefines") or []
+    # 週間天気
+    series = weekly.get("timeSeries") or []
+    week_series = series[0] if series else None
+    week_index, week_area = pick_area(week_series, area_code)
+    times = (week_series or {}).get("timeDefines") or []
 
-    week_temp_series = weekly_series[1] if len(weekly_series) > 1 else None
-    week_temp_areas = (week_temp_series or {}).get("areas") or []
-    week_temp_area = (
-        week_temp_areas[week_index]
-        if 0 <= week_index < len(week_temp_areas)
-        else (week_temp_areas[0] if week_temp_areas else None)
+    temp_areas = (series[1] if len(series) > 1 else {}).get("areas") or []
+    temp_area = (
+        temp_areas[week_index]
+        if 0 <= week_index < len(temp_areas)
+        else (temp_areas[0] if temp_areas else {})
     )
 
     codes = (week_area or {}).get("weatherCodes") or []
-    week_pops = (week_area or {}).get("pops") or []
-    week_highs = (week_temp_area or {}).get("tempsMax") or []
-    week_lows = (week_temp_area or {}).get("tempsMin") or []
+    week_highs = temp_area.get("tempsMax") or []
+    week_lows = temp_area.get("tempsMin") or []
+
+    def value_at(values: list, i: int):
+        return values[i] if i < len(values) else None
 
     days: list[DayForecast] = []
-    for i, raw_time in enumerate(week_times):
-        day = datetime.fromisoformat(raw_time).date()
-        code = codes[i] if i < len(codes) else ""
-        weather = WEATHER_LABELS.get(code)
-        if weather is None:
-            weather = short_weather_by_date.get(day, "—")
-
-        day_precipitation = (
-            int(week_pops[i])
-            if i < len(week_pops) and week_pops[i] not in ("", None)
-            else short_pops_by_date.get(day)
-        )
-        day_high = to_number(week_highs[i]) if i < len(week_highs) else None
-        if day_high is None:
-            day_high = short_high_by_date.get(day)
-        day_low = to_number(week_lows[i]) if i < len(week_lows) else None
-        if day_low is None:
-            day_low = short_low_by_date.get(day)
-
+    for i, t in enumerate(times):
+        d = datetime.fromisoformat(t).date()
+        code = value_at(codes, i) or ""
+        icon_code = ICON_ALIASES.get(code, code)
+        high = to_number(value_at(week_highs, i))
+        low = to_number(value_at(week_lows, i))
         days.append(
             DayForecast(
-                date=day,
-                weekday="月火水木金土日"[day.weekday()],
-                weather=weather,
-                precipitation=day_precipitation,
-                high=day_high,
-                low=day_low,
+                date=d,
+                weekday="月火水木金土日"[d.weekday()],
+                weather=WEATHER_LABELS.get(code) or weathers.get(d, "—"),
+                icon_url=ICON_URL.format(icon_code) if icon_code else None,
+                high=high if high is not None else highs.get(d),
+                low=low if low is not None else lows.get(d),
             )
         )
 
     return Forecast(
-        area_name=area_name,
+        area_name=short_area["area"]["name"],
         reported_at=report_at.strftime("%H:%M"),
         days=days,
     )
@@ -289,34 +238,27 @@ def main(page: ft.Page):
 
     offices, class10s = load_area_data()
 
-    # 北海道・鹿児島県・沖縄県は気象庁の予報区が複数に分かれているため、
-    # 都道府県として1つにまとめる。
-    special_groups = {
+    # 北海道・鹿児島県・沖縄県は予報区が複数あるので都道府県としてまとめる
+    groups = {
         "北海道": [
-            code for code, info in offices.items() if info.get("parent") == "010100"
+            c for c, i in offices.items() if i.get("parent") == "010100"
         ],
-        "鹿児島県": [code for code in ("460100", "460040") if code in offices],
+        "鹿児島県": [c for c in ("460100", "460040") if c in offices],
         "沖縄県": [
-            code for code, info in offices.items() if info.get("parent") == "011100"
+            c for c, i in offices.items() if i.get("parent") == "011100"
         ],
     }
-    grouped_codes = {code for codes in special_groups.values() for code in codes}
+    group_of = {c: name for name, codes in groups.items() for c in codes}
 
     prefectures: list[tuple[str, list[str]]] = []
+    seen: set[str] = set()
     for code, info in offices.items():
-        if code in grouped_codes:
-            name = next(
-                (
-                    name
-                    for name, codes in special_groups.items()
-                    if code in codes
-                ),
-                None,
-            )
-            if name and all(existing != name for existing, _ in prefectures):
-                prefectures.append((name, special_groups[name]))
-        else:
-            prefectures.append((info.get("name", code), [code]))
+        name = group_of.get(code)
+        if name is None:
+            prefectures.append((info["name"], [code]))
+        elif name not in seen:
+            seen.add(name)
+            prefectures.append((name, groups[name]))
 
     def area_options(
         office_codes: list[str],
@@ -324,20 +266,16 @@ def main(page: ft.Page):
         options: list[ft.DropdownOption] = []
         index: dict[str, tuple[str, str]] = {}
         for office_code in office_codes:
-            children = offices.get(office_code, {}).get("children") or [
-                office_code
-            ]
-            for class10_code in children:
-                if class10_code not in class10s:
-                    continue
-                key = f"{office_code}:{class10_code}"
-                options.append(
-                    ft.DropdownOption(
-                        key=key,
-                        text=class10s[class10_code].get("name", class10_code),
+            children = offices[office_code].get("children") or [office_code]
+            for area_code in children:
+                if area_code in class10s:
+                    key = f"{office_code}:{area_code}"
+                    options.append(
+                        ft.DropdownOption(
+                            key=key, text=class10s[area_code]["name"]
+                        )
                     )
-                )
-                index[key] = (office_code, class10_code)
+                    index[key] = (office_code, area_code)
         return options, index
 
     prefecture_names = [name for name, _ in prefectures]
@@ -351,18 +289,12 @@ def main(page: ft.Page):
             for option in initial_areas
             if option.key.endswith(f":{DEFAULT_AREA}")
         ),
-        initial_areas[0].key if initial_areas else None,
+        initial_areas[0].key,
     )
 
-    area_text = ft.Text(
-        "",
-        key="region-name",
-        size=26,
-        weight=ft.FontWeight.BOLD,
-        color="#17324D",
-    )
-    prefecture_text = ft.Text("", size=12, color="#6B8299")
-    reported_text = ft.Text("", size=12, color="#6B8299")
+    area_text = ft.Text(size=26, weight=ft.FontWeight.BOLD, color="#17324D")
+    prefecture_text = ft.Text(size=12, color="#6B8299")
+    reported_text = ft.Text(size=12, color="#6B8299")
     weekly_row = ft.Row(
         spacing=8,
         scroll=ft.ScrollMode.AUTO,
@@ -377,37 +309,46 @@ def main(page: ft.Page):
         else:
             weekday_color = "#17324D"
 
+        high = f"{round(day.high)}°" if day.high is not None else "--"
+        low = f"{round(day.low)}°" if day.low is not None else "--"
+        icon = (
+            ft.Image(
+                src=day.icon_url,
+                width=46,
+                height=46,
+                fit=ft.BoxFit.CONTAIN,
+                error_content=ft.Icon(
+                    ft.Icons.CLOUD_QUEUE, size=32, color="#7A8FA6"
+                ),
+            )
+            if day.icon_url
+            else ft.Icon(ft.Icons.CLOUD_QUEUE, size=32, color="#7A8FA6")
+        )
+
         return ft.Container(
             width=112,
-            height=186,
+            height=172,
             bgcolor="#F3F8FE",
             border_radius=ft.BorderRadius.all(16),
-            padding=ft.Padding.symmetric(vertical=12, horizontal=8),
+            padding=10,
             content=ft.Column(
                 [
                     ft.Text(
                         f"{day.date.month}/{day.date.day}",
                         size=12,
                         color="#6B8299",
-                        text_align=ft.TextAlign.CENTER,
                     ),
                     ft.Text(
                         day.weekday,
                         size=13,
                         weight=ft.FontWeight.BOLD,
                         color=weekday_color,
-                        text_align=ft.TextAlign.CENTER,
                     ),
-                    ft.Icon(
-                        icon_for_weather(day.weather),
-                        size=32,
-                        color=color_for_weather(day.weather),
-                    ),
+                    icon,
                     ft.Text(
                         day.weather,
                         size=11,
                         height=30,
-                        color="#17324D",
                         width=96,
                         max_lines=2,
                         text_align=ft.TextAlign.CENTER,
@@ -415,41 +356,15 @@ def main(page: ft.Page):
                     ),
                     ft.Row(
                         [
-                            ft.Icon(
-                                ft.Icons.UMBRELLA, size=12, color="#2F80ED"
-                            ),
                             ft.Text(
-                                (
-                                    f"{day.precipitation}%"
-                                    if day.precipitation is not None
-                                    else "--"
-                                ),
-                                size=12,
-                                color="#2F80ED",
-                            ),
-                        ],
-                        spacing=2,
-                        alignment=ft.MainAxisAlignment.CENTER,
-                    ),
-                    ft.Row(
-                        [
-                            ft.Text(
-                                (
-                                    f"{round(day.high)}°"
-                                    if day.high is not None
-                                    else "--"
-                                ),
+                                high,
                                 size=14,
                                 weight=ft.FontWeight.BOLD,
                                 color="#E4572E",
                             ),
                             ft.Text("/", size=12, color="#9AAFC2"),
                             ft.Text(
-                                (
-                                    f"{round(day.low)}°"
-                                    if day.low is not None
-                                    else "--"
-                                ),
+                                low,
                                 size=14,
                                 weight=ft.FontWeight.BOLD,
                                 color="#2F80ED",
@@ -470,7 +385,6 @@ def main(page: ft.Page):
         padding=ft.Padding.symmetric(vertical=20, horizontal=20),
         shadow=ft.BoxShadow(
             blur_radius=26,
-            spread_radius=0,
             color=ft.Colors.with_opacity(0.16, "#17324D"),
             offset=ft.Offset(0, 10),
         ),
@@ -480,21 +394,11 @@ def main(page: ft.Page):
                     [
                         ft.Column(
                             [
-                                ft.Row(
-                                    [
-                                        ft.Icon(
-                                            ft.Icons.CALENDAR_MONTH,
-                                            size=16,
-                                            color="#2F80ED",
-                                        ),
-                                        ft.Text(
-                                            "週間天気",
-                                            size=12,
-                                            weight=ft.FontWeight.BOLD,
-                                            color="#2F80ED",
-                                        ),
-                                    ],
-                                    spacing=4,
+                                ft.Text(
+                                    "週間天気",
+                                    size=12,
+                                    weight=ft.FontWeight.BOLD,
+                                    color="#2F80ED",
                                 ),
                                 area_text,
                             ],
@@ -502,10 +406,7 @@ def main(page: ft.Page):
                         ),
                         ft.Container(expand=True),
                         ft.Column(
-                            [
-                                prefecture_text,
-                                reported_text,
-                            ],
+                            [prefecture_text, reported_text],
                             spacing=2,
                             horizontal_alignment=ft.CrossAxisAlignment.END,
                         ),
@@ -518,7 +419,9 @@ def main(page: ft.Page):
         ),
     )
 
-    source_text = ft.Text("", size=11, color="#6B8299", text_align=ft.TextAlign.CENTER)
+    source_text = ft.Text(
+        "", size=11, color="#6B8299", text_align=ft.TextAlign.CENTER
+    )
 
     def show_forecast(forecast: Forecast, prefecture_name: str):
         area_text.value = forecast.area_name
@@ -527,41 +430,36 @@ def main(page: ft.Page):
         weekly_row.controls = [day_card(day) for day in forecast.days]
         source_text.value = "データ: 気象庁"
 
+    dropdown_style = dict(
+        filled=True,
+        fill_color=ft.Colors.WHITE,
+        border=ft.OutlineInputBorder(border_radius=ft.BorderRadius.all(14)),
+        text_size=15,
+        expand=True,
+        menu_height=420,
+    )
     prefecture_dropdown = ft.Dropdown(
-        key="prefecture-dropdown",
         label="都道府県",
         value=initial_prefecture,
         options=[
             ft.DropdownOption(key=name, text=name) for name in prefecture_names
         ],
         leading_icon=ft.Icons.MAP,
-        filled=True,
-        fill_color=ft.Colors.WHITE,
-        border=ft.OutlineInputBorder(border_radius=ft.BorderRadius.all(14)),
-        text_size=15,
-        expand=True,
-        menu_height=420,
+        **dropdown_style,
     )
     area_dropdown = ft.Dropdown(
-        key="area-dropdown",
         label="地域",
         value=initial_area,
         options=initial_areas,
         leading_icon=ft.Icons.LOCATION_ON,
-        filled=True,
-        fill_color=ft.Colors.WHITE,
-        border=ft.OutlineInputBorder(border_radius=ft.BorderRadius.all(14)),
-        text_size=15,
-        expand=True,
-        menu_height=420,
+        **dropdown_style,
     )
 
     def update_forecast():
-        area_key = area_dropdown.value
-        if area_key not in area_index:
+        key = area_dropdown.value
+        if key not in area_index:
             return
-        office_code, area_code = area_index[area_key]
-        prefecture_name = prefecture_dropdown.value
+        office_code, area_code = area_index[key]
 
         source_text.value = "天気を取得しています..."
         page.update()
@@ -569,10 +467,8 @@ def main(page: ft.Page):
             forecast = fetch_forecast(office_code, area_code)
         except Exception as exc:
             source_text.value = f"天気を取得できませんでした: {exc}"
-            page.update()
-            return
-
-        show_forecast(forecast, prefecture_name or area_code)
+        else:
+            show_forecast(forecast, prefecture_dropdown.value)
         page.update()
 
     def on_prefecture_change(e: ft.Event[ft.Dropdown]):
@@ -583,7 +479,7 @@ def main(page: ft.Page):
         area_index.clear()
         area_index.update(new_index)
         area_dropdown.options = options
-        area_dropdown.value = options[0].key if options else None
+        area_dropdown.value = options[0].key
         page.update()
         update_forecast()
 
@@ -593,34 +489,21 @@ def main(page: ft.Page):
     prefecture_dropdown.on_select = on_prefecture_change
     area_dropdown.on_select = on_area_change
 
-    header = ft.Row(
+    header = ft.Column(
         [
-            ft.Container(
-                width=46,
-                height=46,
-                bgcolor="#2F80ED",
-                border_radius=ft.BorderRadius.all(14),
-                alignment=ft.Alignment.CENTER,
-                content=ft.Icon(ft.Icons.WB_SUNNY, size=26, color=ft.Colors.WHITE),
+            ft.Text(
+                "週間天気",
+                size=24,
+                weight=ft.FontWeight.BOLD,
+                color="#17324D",
             ),
-            ft.Column(
-                [
-                    ft.Text(
-                        "週間天気",
-                        size=24,
-                        weight=ft.FontWeight.BOLD,
-                        color="#17324D",
-                    ),
-                    ft.Text(
-                        "都道府県と地域を選んで7日間の予報をチェック",
-                        size=12,
-                        color="#6B8299",
-                    ),
-                ],
-                spacing=2,
+            ft.Text(
+                "都道府県と地域を選んで7日間の予報をチェック",
+                size=12,
+                color="#6B8299",
             ),
         ],
-        spacing=12,
+        spacing=2,
     )
 
     page.add(
