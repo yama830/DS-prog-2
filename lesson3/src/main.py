@@ -228,10 +228,12 @@ def fetch_forecast(office_code: str, area_code: str) -> Forecast:
 
 
 def main(page: ft.Page):
-    page.title = "週間天気アプリ"
-    page.bgcolor = "#EEF5FC"
+    page.title = "天気"
+    page.window.width = 690
+    page.window.height = 475 
+    page.bgcolor = "#FFFFFF"
     page.theme_mode = ft.ThemeMode.LIGHT
-    page.theme = ft.Theme(color_scheme_seed="#2F80ED")
+    page.theme = ft.Theme(color_scheme_seed="#FFFFFF")
     page.padding = ft.Padding.symmetric(vertical=24, horizontal=16)
     page.scroll = ft.ScrollMode.AUTO
     page.horizontal_alignment = ft.CrossAxisAlignment.CENTER
@@ -292,7 +294,7 @@ def main(page: ft.Page):
         initial_areas[0].key,
     )
 
-    area_text = ft.Text(size=26, weight=ft.FontWeight.BOLD, color="#17324D")
+    area_text = ft.Text(size=26, color="#17324D")
     prefecture_text = ft.Text(size=12, color="#6B8299")
     reported_text = ft.Text(size=12, color="#6B8299")
     weekly_row = ft.Row(
@@ -326,11 +328,6 @@ def main(page: ft.Page):
         )
 
         return ft.Container(
-            width=112,
-            height=172,
-            bgcolor="#F3F8FE",
-            border_radius=ft.BorderRadius.all(16),
-            padding=10,
             content=ft.Column(
                 [
                     ft.Text(
@@ -341,7 +338,6 @@ def main(page: ft.Page):
                     ft.Text(
                         day.weekday,
                         size=13,
-                        weight=ft.FontWeight.BOLD,
                         color=weekday_color,
                     ),
                     icon,
@@ -349,7 +345,7 @@ def main(page: ft.Page):
                         day.weather,
                         size=11,
                         height=30,
-                        width=96,
+                        width=80,
                         max_lines=2,
                         text_align=ft.TextAlign.CENTER,
                         overflow=ft.TextOverflow.ELLIPSIS,
@@ -359,14 +355,12 @@ def main(page: ft.Page):
                             ft.Text(
                                 high,
                                 size=14,
-                                weight=ft.FontWeight.BOLD,
                                 color="#E4572E",
                             ),
                             ft.Text("/", size=12, color="#9AAFC2"),
                             ft.Text(
                                 low,
                                 size=14,
-                                weight=ft.FontWeight.BOLD,
                                 color="#2F80ED",
                             ),
                         ],
@@ -380,28 +374,11 @@ def main(page: ft.Page):
         )
 
     weekly_card = ft.Container(
-        bgcolor=ft.Colors.WHITE,
-        border_radius=ft.BorderRadius.all(26),
-        padding=ft.Padding.symmetric(vertical=20, horizontal=20),
-        shadow=ft.BoxShadow(
-            blur_radius=26,
-            color=ft.Colors.with_opacity(0.16, "#17324D"),
-            offset=ft.Offset(0, 10),
-        ),
         content=ft.Column(
             [
                 ft.Row(
                     [
                         ft.Column(
-                            [
-                                ft.Text(
-                                    "週間天気",
-                                    size=12,
-                                    weight=ft.FontWeight.BOLD,
-                                    color="#2F80ED",
-                                ),
-                                area_text,
-                            ],
                             spacing=2,
                         ),
                         ft.Container(expand=True),
@@ -420,38 +397,32 @@ def main(page: ft.Page):
     )
 
     source_text = ft.Text(
-        "", size=11, color="#6B8299", text_align=ft.TextAlign.CENTER
+        "", size=20, color="#FF0000", text_align=ft.TextAlign.CENTER
     )
 
     def show_forecast(forecast: Forecast, prefecture_name: str):
         area_text.value = forecast.area_name
-        prefecture_text.value = prefecture_name
-        reported_text.value = f"{forecast.reported_at} 発表"
         weekly_row.controls = [day_card(day) for day in forecast.days]
-        source_text.value = "データ: 気象庁"
+
 
     dropdown_style = dict(
         filled=True,
         fill_color=ft.Colors.WHITE,
-        border=ft.OutlineInputBorder(border_radius=ft.BorderRadius.all(14)),
+        border=ft.OutlineInputBorder(border_radius=ft.BorderRadius.all(0)),
         text_size=15,
         expand=True,
-        menu_height=420,
+        menu_height=300,
     )
     prefecture_dropdown = ft.Dropdown(
-        label="都道府県",
         value=initial_prefecture,
         options=[
             ft.DropdownOption(key=name, text=name) for name in prefecture_names
         ],
-        leading_icon=ft.Icons.MAP,
         **dropdown_style,
     )
     area_dropdown = ft.Dropdown(
-        label="地域",
         value=initial_area,
         options=initial_areas,
-        leading_icon=ft.Icons.LOCATION_ON,
         **dropdown_style,
     )
 
@@ -461,7 +432,7 @@ def main(page: ft.Page):
             return
         office_code, area_code = area_index[key]
 
-        source_text.value = "天気を取得しています..."
+
         page.update()
         try:
             forecast = fetch_forecast(office_code, area_code)
@@ -493,15 +464,10 @@ def main(page: ft.Page):
         [
             ft.Text(
                 "週間天気",
-                size=24,
-                weight=ft.FontWeight.BOLD,
+                size=40,
                 color="#17324D",
             ),
-            ft.Text(
-                "都道府県と地域を選んで7日間の予報をチェック",
-                size=12,
-                color="#6B8299",
-            ),
+
         ],
         spacing=2,
     )
